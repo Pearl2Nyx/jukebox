@@ -54,37 +54,74 @@ def main():
             info("Download mode is on")
 
     friends = args.f  # friend mode enabled
+    frnds_mix = 0
+    if args.f not in [None,"default"]:
+        try:
+            frnds_mix = int(args.f)
+            if not(0 <= frnds_mix <= 100):
+                warning("Friends mix percentage must be between 0 and 100. Defaulting to 10%.")
+                frnds_mix = 10
+        except ValueError:
+            warning("Invalid friends mix percentage. Defaulting to 10%.")
+            frnds_mix = 10
+    elif args.f == "default":
+        frnds_mix = 10  
     endpoint = determine_endpoint(args, username, mode)
 
     # check if we can connect to the local MPD server
     try:
         client.connect("localhost", 6600)
         ydl_config = configure_ydl(config, music_folder)
+        for username in friends:
+            if args.f:
+                if friends == True:  # -f but no path override
+                        friends = path.expanduser(config["friends"]["friends_file"])
+                friends = load_friends(friends)
+                mode = args.m or "library"
 
-        if args.f:
-            if friends == True:  # -f but no path override
-                friends = path.expanduser(config["friends"]["friends_file"])
-            friends = load_friends(friends)
-            mode = args.m or "library"
-            for username in friends:
-                info(f"fetching: {username}")
-                fetch_lastfm_data(f"user/{username}/{mode}", music_folder, ydl_config)
+    #first own tracks
+                your_tracks = fetch_loved_tracks(username, config)
+                total_your_tracks = len(your_tracks)
 
-        elif args.o:
-            download_loved_tracks(username, music_folder, ydl_config, config)
 
-        elif download_mode:
-            for i, (name, _) in enumerate(albums):
-                info(f"{i}/{len(albums)}: {name}")
-                selected_name, _ = albums[i]
-                selected_url = next(
+                total_friend_tracks = int((frnds_mix / 100) * total_your_tracks)
+                if total_friend_tracks < 1:
+                        total_friend_tracks = 1
+
+                friend_tracks = []
+                per_friend = max(1, total_friend_tracks // len(friends))
+
+                for friend in friends:
+                           info(f"Fetching {per_friend} tracks from {friend}")
+                           friend_data = fetch_loved_tracks(friend, config)
+                           friend_tracks.extend(friend_data[:per_friend])
+
+    
+                all_tracks = your_tracks + friend_tracks
+                info(f"Queueing {len(all_tracks)} total tracks ({frnds_mix}% friends)")
+
+                for artist, title in all_tracks:
+                          if is_track_in_library(artist, title):
+                              queue_song(f"{artist} - {title}")
+                          else:
+                              download_song(artist, title, music_folder, ydl_config, return_success=True)
+
+
+            elif args.o:
+               download_loved_tracks(username, music_folder, ydl_config, config)
+
+            elif download_mode:
+              for i, (name, _) in enumerate(albums):
+                  info(f"{i}/{len(albums)}: {name}")
+                  selected_name, _ = albums[i]
+                  selected_url = next(
                     url for name, url in albums if name == selected_name
-                )
-                endpoint = selected_url.replace("https://www.last.fm/", "")
-                fetch_lastfm_data(endpoint, music_folder, ydl_config)
+                   )
+                  endpoint = selected_url.replace("https://www.last.fm/", "")
+                  fetch_lastfm_data(endpoint, music_folder, ydl_config)
 
-        else:
-            fetch_lastfm_data(endpoint, music_folder, ydl_config)
+            else:
+               fetch_lastfm_data(endpoint, music_folder, ydl_config)
 
     except KeyboardInterrupt:
         info("Interrupted by user")
@@ -127,9 +164,9 @@ def parse_arguments():
     )
     parser.add_argument(
         "-f",
-        help="Path to LastFM usernames friends.txt",
+        help="Enable friend mode.Optionally specify a mix.percentage(e.g. 10 for 10%)",
         nargs="?",
-        const=True,
+        const="default",
         default=None,
     )
     parser.add_argument(
